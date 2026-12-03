@@ -1463,6 +1463,7 @@ void StartPool() {
         const char* p = std::getenv("ISS_NATIVE_PASSES_THREADS");
         return p ? u32(std::max(1, std::atoi(p))) : 6u;
     }();
+    std::fprintf(stderr, "PORT_TUNING native_passes_threads=%u\n", n);
     for (u32 i = 0; i < n; ++i) submit.threads.emplace_back(PoolThread);
 }
 
