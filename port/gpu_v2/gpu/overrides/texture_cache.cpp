@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: Copyright 2024-2026 shadPS4 Emulator Project
 // SPDX-License-Identifier: GPL-2.0-or-later
 
+#include "cp_path_cycles.h"
 #include <atomic>
 #include <algorithm>
 #include <filesystem>
@@ -1313,6 +1314,7 @@ ImageView& TextureCache::FindDepthTarget(ImageId image_id, const ImageDesc& desc
 }
 
 void TextureCache::RefreshImage(Image& image) {
+    const iss::cp_path::Scope cp_path_scope{iss::cp_path::TexRefresh};
     AssertNoAscTextureAccess();
     if (False(image.flags & ImageFlagBits::Dirty) || image.info.num_samples > 1) {
         return;

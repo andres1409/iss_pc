@@ -23,7 +23,10 @@ enum Path : std::uint32_t {
     // Phases of NativeRecorderExecute (Switch).
     RecChain, RecTargets, RecBarriers, RecDraws, RecReads, RecSubmit, RecAccess,
     // Phases of NativeComputeExecute (its scope is RecSubmit: the checks before the first).
-    CsTextures, CsReads, CsWrites, CsBarriers, CsRecord, CsAccess, PathCount
+    CsTextures, CsReads, CsWrites, CsBarriers, CsRecord, CsAccess,
+    // Streaming of new areas: GPU memory made resident (EnsureResident, sparse binds) and
+    // textures uploaded or re-uploaded (RefreshImage).
+    Residency, TexRefresh, PathCount
 };
 
 inline bool Enabled() {
@@ -83,7 +86,8 @@ inline void Report() {
                                                   "rec_targets", "rec_transit", "rec_draws",
                                                   "rec_reads", "rec_submit", "rec_access",
                                                   "cs_textures", "cs_reads", "cs_writes",
-                                                  "cs_barriers", "cs_record", "cs_access"};
+                                                  "cs_barriers", "cs_record", "cs_access",
+                                                  "residency", "tex_refresh"};
     char line[4096];
     int n = std::snprintf(line, sizeof(line), "CP_PATH_CYCLES seconds=%.1f", seconds);
     double measured_ms = 0.0;

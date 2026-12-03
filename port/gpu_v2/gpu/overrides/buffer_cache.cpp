@@ -1,3 +1,4 @@
+#include "cp_path_cycles.h"
 #include <atomic>
 #include "deep_profile.h"
 #include "repeat_census.h"
@@ -3458,6 +3459,7 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
     if (bind_ranges.Empty()) {
         return;
     }
+    const iss::cp_path::Scope cp_path_scope{iss::cp_path::Residency};
 
     const u64 new_bytes = u64(resident_blocks) << block_shift;
     // Spill to system memory when this range would leave less than 1 GB of the driver's
