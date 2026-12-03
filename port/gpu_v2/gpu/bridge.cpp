@@ -46,6 +46,9 @@ namespace iss { extern std::atomic<unsigned> g_preload_entries, g_preload_total;
 #endif
 #include <windows.h>
 #include <tlhelp32.h>
+#ifndef _WIN32
+#include <sys/resource.h> // getrusage (iss::cp_path::ThreadCpuNs)
+#endif
 #include <boost/asio/io_context.hpp>
 #include <boost/asio/executor_work_guard.hpp>
 #include <xxhash.h>
@@ -633,6 +636,28 @@ extern "C" int iss_gpu_initialize(const IssGpuCallbacks *callbacks){
 // process default CPU sets (no other thread of the process runs there, its SMT sibling stays
 // idle) and the command processor is given logical processor L alone.
 uint64_t IssImageBase() { return host.image_base; }
+
+// cp_path_cycles.h (ISS_CP_PATH_CYCLES=1): CPU time of the calling thread.
+namespace iss::cp_path {
+bool ThreadCpuNs(std::uint64_t& user_ns, std::uint64_t& kernel_ns) {
+#ifdef _WIN32
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetThreadTimes(GetCurrentThread(), &created, &exited, &kernel, &user)) return false;
+    const auto ns = [](const FILETIME& t) {
+        return ((std::uint64_t(t.dwHighDateTime) << 32) | t.dwLowDateTime) * 100ull;
+    };
+    user_ns = ns(user);
+    kernel_ns = ns(kernel);
+    return true;
+#else
+    rusage usage{};
+    if (getrusage(RUSAGE_THREAD, &usage) != 0) return false;
+    user_ns = std::uint64_t(usage.ru_utime.tv_sec) * 1000000000ull + std::uint64_t(usage.ru_utime.tv_usec) * 1000ull;
+    kernel_ns = std::uint64_t(usage.ru_stime.tv_sec) * 1000000000ull + std::uint64_t(usage.ru_stime.tv_usec) * 1000ull;
+    return true;
+#endif
+}
+} // namespace iss::cp_path
 
 #ifndef _WIN32
 // Linux: the command processor thread alone on logical processor L (the other threads keep

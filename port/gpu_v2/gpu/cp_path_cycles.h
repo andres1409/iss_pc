@@ -41,6 +41,10 @@ struct Totals {
     std::chrono::steady_clock::time_point start_time{};
     bool started{};
 };
+// CPU time of the calling thread so far (user and kernel, ns); false if unavailable.
+// Defined in bridge.cpp (it has the platform headers).
+bool ThreadCpuNs(std::uint64_t& user_ns, std::uint64_t& kernel_ns);
+
 inline Totals& State() {
     static Totals totals;
     return totals;
@@ -50,6 +54,16 @@ inline void Report() {
     auto& t = State();
     const auto now = std::chrono::steady_clock::now();
     const std::uint64_t cycles = __rdtsc();
+    struct CpuMark {
+        bool valid{};
+        std::uint64_t user{}, kernel{};
+        std::chrono::steady_clock::time_point time{};
+    };
+    thread_local CpuMark mark;
+    if (!mark.valid) {
+        std::uint64_t user = 0, kernel = 0;
+        if (ThreadCpuNs(user, kernel)) mark = {true, user, kernel, now};
+    }
     if (!t.started) {
         t.started = true;
         t.start_time = now;
@@ -72,15 +86,41 @@ inline void Report() {
                                                   "cs_barriers", "cs_record", "cs_access"};
     char line[4096];
     int n = std::snprintf(line, sizeof(line), "CP_PATH_CYCLES seconds=%.1f", seconds);
+    double measured_ms = 0.0;
     for (std::uint32_t p = 0; p < PathCount; ++p) {
         const std::uint64_t c = t.cycles[p].exchange(0, std::memory_order_relaxed);
         const std::uint64_t k = t.calls[p].exchange(0, std::memory_order_relaxed);
         const double ms = double(c) / hz * 1000.0;
+        measured_ms += ms;
         n += std::snprintf(line + n, sizeof(line) - n, " %s=%.1fms/s,%.2fus,%llu/s", names[p],
                            ms / seconds, k ? ms * 1000.0 / double(k) : 0.0,
                            (unsigned long long)(double(k) / seconds));
     }
     std::fprintf(stderr, "%s\n", line);
+    // CP_THREAD: how the reporting thread (the command processor, where these scopes run) spent
+    // the same wall time. busy = its CPU time (user + kernel); measured = the scopes above (all
+    // threads, so at most an estimate for this one); unmeasured = busy time outside the scopes
+    // (packet parsing, cache bookkeeping, locks that spin); waiting = not on a CPU (blocked on
+    // the game, the GPU, a lock or the helper threads). Per wall second, like the paths.
+    std::uint64_t user = 0, kernel = 0;
+    if (ThreadCpuNs(user, kernel)) {
+        if (mark.valid) {
+            const double wall = std::chrono::duration<double>(now - mark.time).count();
+            if (wall > 0.5) {
+                const double user_ms = double(user - mark.user) / 1e6 / wall;
+                const double kernel_ms = double(kernel - mark.kernel) / 1e6 / wall;
+                const double busy_ms = user_ms + kernel_ms;
+                const double measured = measured_ms / seconds;
+                const double unmeasured = busy_ms > measured ? busy_ms - measured : 0.0;
+                std::fprintf(stderr,
+                             "CP_THREAD seconds=%.1f busy=%.1fms/s user=%.1fms/s kernel=%.1fms/s "
+                             "measured=%.1fms/s unmeasured=%.1fms/s waiting=%.1fms/s\n",
+                             wall, busy_ms, user_ms, kernel_ms, measured, unmeasured,
+                             busy_ms < 1000.0 ? 1000.0 - busy_ms : 0.0);
+            }
+        }
+        mark = {true, user, kernel, now};
+    }
     t.start_time = now;
     t.start_cycles = cycles;
 }
