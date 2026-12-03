@@ -405,6 +405,55 @@ static void *monitor(void *argument) {
     return NULL;
 }
 
+#ifdef _WIN32
+/* Manual report (ISS_MANUAL_REPORT_KEY, default 1, 0 = off): F9 writes the same report as a
+ * freeze, on demand. A soft lock (the game logic stuck while the renderer keeps presenting the
+ * same scene, e.g. after a fall from a building) never stops the frames, so the freeze monitor
+ * above stays silent. Only while this process owns the foreground window; one report per press,
+ * at most one every 2 s. Polled from its own thread: the window's key events belong to the GPU
+ * library, where F10 is already the stutter mark. */
+static int foreground_is_ours(void) {
+    HWND window = GetForegroundWindow();
+    DWORD pid = 0;
+    if (!window) return 0;
+    GetWindowThreadProcessId(window, &pid);
+    return pid == GetCurrentProcessId();
+}
+static void *manual_report_thread(void *argument) {
+    (void)argument;
+    int was_down = 0;
+    uint64_t last_ms = 0;
+    unsigned count = 0;
+    for (;;) {
+        sleep_ms(50);
+        const int down = (GetAsyncKeyState(VK_F9) & 0x8000) != 0;
+        if (down && !was_down && foreground_is_ours()) {
+            const uint64_t ms = runtime_wait_now_ms();
+            if (!last_ms || ms - last_ms >= 2000) {
+                last_ms = ms;
+                char head[96];
+                snprintf(head, sizeof(head), "FREEZE: manual report #%u (F9) at %llu ms; threads:\n",
+                         ++count, (unsigned long long)ms);
+                runtime_freeze_report(stdout, head);
+            }
+        }
+        was_down = down;
+    }
+    return NULL;
+}
+static void start_manual_report(void) {
+    const char *setting = getenv("ISS_MANUAL_REPORT_KEY");
+    if (setting && setting[0] == '0') return;
+    pthread_t thread;
+    if (pthread_create(&thread, NULL, manual_report_thread, NULL)) {
+        puts("Manual report: thread not started");
+        return;
+    }
+    pthread_detach(thread);
+    puts("Manual report: F9 writes every thread to the log (ISS_MANUAL_REPORT_KEY=0 turns it off)");
+}
+#endif
+
 static void gpu_wait_begin(const char *kind, const void *object, const char *name, uintptr_t frame) {
     runtime_wait_begin(kind, object, name, NULL, frame);
 }
@@ -419,6 +468,9 @@ void runtime_freeze_start(uintptr_t image, uint64_t image_size, unsigned seconds
     sigaction(SIGURG, &action, NULL);
 #endif
     if (!seconds) return;
+#ifdef _WIN32
+    start_manual_report();
+#endif
     static FreezeMonitor state;
     state = (FreezeMonitor){.seconds = seconds};
     pthread_t thread;
