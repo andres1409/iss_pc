@@ -657,6 +657,37 @@ bool ThreadCpuNs(std::uint64_t& user_ns, std::uint64_t& kernel_ns) {
     return true;
 #endif
 }
+
+void ReportThreadSyscalls(double wall_seconds) {
+    using namespace Common::Perf;
+    static constexpr Counter counters[] = {ProtectCalls, ProtectNs, FaultReads, FaultWrites,
+                                           BufferUploads, BufferUploadNs, BufferUploadBytes};
+    constexpr size_t count = std::size(counters);
+    thread_local std::array<u64, count> previous{};
+    thread_local u64 previous_all_ns = 0, previous_all_calls = 0;
+    thread_local bool primed = false;
+    bool shared = false;
+    const auto* local = LocalCounters(shared);
+    std::array<u64, count> now{};
+    for (size_t i = 0; i < count; ++i) now[i] = local->values[counters[i]].load(std::memory_order_relaxed);
+    const u64 all_ns = Total(ProtectNs), all_calls = Total(ProtectCalls);
+    if (primed && wall_seconds > 0.0 && !shared) {
+        const auto per_s = [&](size_t i) { return double(now[i] - previous[i]) / wall_seconds; };
+        std::fprintf(stderr,
+                     "CP_SYSCALLS seconds=%.1f protect=%.0f/s protect_ms=%.1fms/s "
+                     "all_threads_protect=%.0f/s all_threads_protect_ms=%.1fms/s "
+                     "faults_read=%.0f/s faults_write=%.0f/s uploads=%.0f/s upload_ms=%.1fms/s "
+                     "upload_mb=%.1fMB/s\n",
+                     wall_seconds, per_s(0), per_s(1) / 1e6,
+                     double(all_calls - previous_all_calls) / wall_seconds,
+                     double(all_ns - previous_all_ns) / 1e6 / wall_seconds,
+                     per_s(2), per_s(3), per_s(4), per_s(5) / 1e6, per_s(6) / 1048576.0);
+    }
+    previous = now;
+    previous_all_ns = all_ns;
+    previous_all_calls = all_calls;
+    primed = true;
+}
 } // namespace iss::cp_path
 
 #ifndef _WIN32

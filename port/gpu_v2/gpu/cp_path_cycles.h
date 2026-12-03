@@ -47,6 +47,9 @@ struct Totals {
 // CPU time of the calling thread so far (user and kernel, ns); false if unavailable.
 // Defined in bridge.cpp (it has the platform headers).
 bool ThreadCpuNs(std::uint64_t& user_ns, std::uint64_t& kernel_ns);
+// Writes the CP_SYSCALLS line: page protections, guest faults and buffer uploads of the calling
+// thread (and protections of all threads) since its previous call. Defined in bridge.cpp.
+void ReportThreadSyscalls(double wall_seconds);
 
 inline Totals& State() {
     static Totals totals;
@@ -121,6 +124,7 @@ inline void Report() {
                              "measured=%.1fms/s unmeasured=%.1fms/s waiting=%.1fms/s\n",
                              wall, busy_ms, user_ms, kernel_ms, measured, unmeasured,
                              busy_ms < 1000.0 ? 1000.0 - busy_ms : 0.0);
+                ReportThreadSyscalls(wall);
             }
         }
         mark = {true, user, kernel, now};
