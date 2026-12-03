@@ -4,6 +4,9 @@
 name: Build
 
 on:
+  # Fork: every push to the "mejoras" branch builds the Windows package (artifact only).
+  push:
+    branches: [mejoras]
   # Pull requests to main build both packages (artifacts only): the Release is left untouched.
   pull_request:
     branches: [main]
@@ -131,7 +134,7 @@ jobs:
           retention-days: 3
 
   windows:
-    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release == true)
+    if: github.event_name == 'push' || github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_release == true)
     runs-on: windows-latest
     defaults:
       run:
