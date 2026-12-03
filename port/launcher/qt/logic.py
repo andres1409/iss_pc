@@ -59,9 +59,33 @@ def system_is_portuguese():
         return False
 
 
-def is_portuguese(settings):
+def system_is_spanish():
+    for name in ('LC_ALL', 'LC_MESSAGES', 'LANG'):
+        value = os.environ.get(name)
+        if value:
+            return value.lower().startswith('es')
+    try:
+        # Windows reports names such as 'Spanish_Colombia'; POSIX ones such as 'es_CO'.
+        current = (locale.getlocale()[0] or '').lower()
+        return current.startswith('es') or current.startswith('spanish')
+    except ValueError:
+        return False
+
+
+def ui_language(settings):
+    """'pt', 'es' or 'en': the launcher's language (setting ui_language, or the system's)."""
     choice = settings.get('ui_language', 'auto')
-    return system_is_portuguese() if choice == 'auto' else choice == 'pt_BR'
+    if choice == 'auto':
+        if system_is_portuguese():
+            return 'pt'
+        return 'es' if system_is_spanish() else 'en'
+    if choice == 'pt_BR':
+        return 'pt'
+    return 'es' if choice == 'es_LA' else 'en'
+
+
+def is_portuguese(settings):
+    return ui_language(settings) == 'pt'
 
 
 class Translator:
@@ -75,10 +99,15 @@ class Translator:
     def pt(self):
         return is_portuguese(self.settings)
 
+    def es(self):
+        return ui_language(self.settings) == 'es'
+
     def __call__(self, key, **fmt):
         if key in self.strings:
             entry = self.strings[key]
-            text = entry['pt'] if self.pt() else entry['en']
+            lang = ui_language(self.settings)
+            # Spanish (Latin America): entries without an 'es' text fall back to English.
+            text = entry.get(lang) or entry['en']
         elif key in self.tk:
             en, pt = self.tk[key]
             text = pt if self.pt() else en

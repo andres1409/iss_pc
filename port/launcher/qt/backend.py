@@ -311,7 +311,9 @@ class Backend(QObject):
 
     @Property(str, notify=langChanged)
     def lang(self):
-        return 'pt_BR' if self.t_.pt() else 'en_US'
+        if self.t_.pt():
+            return 'pt_BR'
+        return 'es_LA' if self.t_.es() else 'en_US'
 
     @Slot(str)
     def setLang(self, lang):

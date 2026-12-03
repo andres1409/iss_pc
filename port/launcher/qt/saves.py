@@ -49,7 +49,7 @@ class Saves(QObject):
     def when(self, stamp):
         if not stamp:
             return '—'
-        fmt = '%d/%m/%Y %H:%M' if self.backend.t_.pt() else '%Y-%m-%d %H:%M'
+        fmt = '%d/%m/%Y %H:%M' if (self.backend.t_.pt() or self.backend.t_.es()) else '%Y-%m-%d %H:%M'
         return datetime.datetime.fromtimestamp(stamp).strftime(fmt)
 
     def count(self, n):

@@ -37,14 +37,15 @@ def make_sfo(entries):
 
 
 class TranslationTests(unittest.TestCase):
-    def test_every_key_has_both_languages(self):
+    def test_every_key_has_every_language(self):
         for key, entry in STRINGS.items():
-            self.assertEqual({'en', 'pt'}, set(entry), key)
-            self.assertTrue(entry['en'].strip() and entry['pt'].strip(), key)
+            self.assertEqual({'en', 'pt', 'es'}, set(entry), key)
+            self.assertTrue(entry['en'].strip() and entry['pt'].strip() and entry['es'].strip(), key)
 
     def test_placeholders_match_between_languages(self):
         for key, entry in STRINGS.items():
             self.assertEqual(placeholders(entry['en']), placeholders(entry['pt']), key)
+            self.assertEqual(placeholders(entry['en']), placeholders(entry['es']), key)
 
     def test_no_key_hides_a_tk_key_with_other_placeholders(self):
         tk = logic.tk_text()
@@ -68,6 +69,17 @@ class TranslationTests(unittest.TestCase):
         self.assertEqual(logic.tk_text()['exp_live'][1], pt('exp_live'))   # reused from the Tk launcher
         self.assertEqual('Cache de shaders: 1 MB', pt('chip_cache', size='1 MB'))
         self.assertEqual('no_such_key', en('no_such_key'))
+
+    def test_spanish_choice_and_fallback(self):
+        es = logic.Translator({'ui_language': 'es_LA'})
+        self.assertEqual('Jugar', es('nav_play'))
+        self.assertEqual('Caché de shaders: 1 MB', es('chip_cache', size='1 MB'))
+        self.assertFalse(es.pt())
+        self.assertTrue(es.es())
+        # A Tk-only key has no Spanish text: English, as before (needs tkinter for the Tk table).
+        tk = logic.tk_text()
+        if 'exp_live' in tk:
+            self.assertEqual(tk['exp_live'][0], es('exp_live'))
 
 
 class ChipTests(unittest.TestCase):
