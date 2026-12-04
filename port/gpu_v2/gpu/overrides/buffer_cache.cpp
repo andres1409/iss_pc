@@ -2862,9 +2862,11 @@ std::pair<const Buffer*, u64> BufferCache::ObtainBuffer(VAddr device_addr, u32 s
             Common::Perf::Add(Common::Perf::StreamCleanCopies, 16);
         }
         StreamBuffer& stream = Stream();
+        std::optional<iss::cp_path::Scope> stream_scope{std::in_place, iss::cp_path::StreamCopy};
         const auto [data, offset] = stream.Map(size, instance.UniformMinAlignment());
         memory->CopySparseMemory(device_addr, data, size);
         stream.Commit();
+        stream_scope.reset();
         Common::Perf::Add(Common::Perf::StreamCopies);
         Common::Perf::Add(Common::Perf::StreamCopyBytes, size);
         obtain_timer.outcome = OStreamCopy;
@@ -3556,6 +3558,7 @@ void BufferCache::EnsureResident(const Buffer* arena, u64 first_block, u64 last_
 
 bool BufferCache::SynchronizeMemory(const Buffer* arena, VAddr device_addr, u32 size,
                                     bool is_written, bool is_texel_buffer) {
+    const iss::cp_path::Scope cp_path_scope{iss::cp_path::SyncMemory};
     auto& deferred_pages = ComputeScratchActive() ? compute_scratch.deferred_pages
                                                   : this->deferred_pages;
     iss::diagnostics::Scope phase_scope(iss::diagnostics::SyncMemory);

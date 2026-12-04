@@ -46,6 +46,9 @@ namespace iss { extern std::atomic<unsigned> g_preload_entries, g_preload_total;
 #endif
 #include <windows.h>
 #include <tlhelp32.h>
+#ifdef _WIN32
+#include <psapi.h> // K32GetProcessMemoryInfo (iss::cp_path::ReportThreadSyscalls)
+#endif
 #ifndef _WIN32
 #include <sys/resource.h> // getrusage (iss::cp_path::ThreadCpuNs)
 #endif
@@ -671,18 +674,33 @@ void ReportThreadSyscalls(double wall_seconds) {
     std::array<u64, count> now{};
     for (size_t i = 0; i < count; ++i) now[i] = local->values[counters[i]].load(std::memory_order_relaxed);
     const u64 all_ns = Total(ProtectNs), all_calls = Total(ProtectCalls);
+    // Page faults the system resolved itself (first touch of mapped or new memory, which never
+    // reach the port's handler): the whole process on Windows, this thread on Linux.
+    u64 os_faults = 0;
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS memory_counters{};
+    memory_counters.cb = sizeof(memory_counters);
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), &memory_counters, sizeof(memory_counters)))
+        os_faults = memory_counters.PageFaultCount;
+#else
+    rusage thread_usage{};
+    if (getrusage(RUSAGE_THREAD, &thread_usage) == 0) os_faults = u64(thread_usage.ru_minflt);
+#endif
+    thread_local u64 previous_os_faults = 0;
     if (primed && wall_seconds > 0.0 && !shared) {
         const auto per_s = [&](size_t i) { return double(now[i] - previous[i]) / wall_seconds; };
         std::fprintf(stderr,
                      "CP_SYSCALLS seconds=%.1f protect=%.0f/s protect_ms=%.1fms/s "
                      "all_threads_protect=%.0f/s all_threads_protect_ms=%.1fms/s "
                      "faults_read=%.0f/s faults_write=%.0f/s uploads=%.0f/s upload_ms=%.1fms/s "
-                     "upload_mb=%.1fMB/s\n",
+                     "upload_mb=%.1fMB/s os_page_faults=%.0f/s\n",
                      wall_seconds, per_s(0), per_s(1) / 1e6,
                      double(all_calls - previous_all_calls) / wall_seconds,
                      double(all_ns - previous_all_ns) / 1e6 / wall_seconds,
-                     per_s(2), per_s(3), per_s(4), per_s(5) / 1e6, per_s(6) / 1048576.0);
+                     per_s(2), per_s(3), per_s(4), per_s(5) / 1e6, per_s(6) / 1048576.0,
+                     double(os_faults - previous_os_faults) / wall_seconds);
     }
+    previous_os_faults = os_faults;
     previous = now;
     previous_all_ns = all_ns;
     previous_all_calls = all_calls;
