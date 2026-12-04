@@ -78,10 +78,21 @@ static ssize_t positioned(int fd, void *buffer, size_t size, int64_t offset, int
         OVERLAPPED at = {0};
         uint64_t position = (uint64_t)offset + done;
         at.Offset = (DWORD)position; at.OffsetHigh = (DWORD)(position >> 32);
+        const ULONGLONG io_start = GetTickCount64();
         BOOL ok = write ? WriteFile(h, (const char *)buffer + done, chunk, &n, &at)
                         : ReadFile(h, (char *)buffer + done, chunk, &n, &at);
+        const DWORD io_error = ok ? 0 : GetLastError(); /* before anything else can change it */
+        /* SLOW_IO: a single system call that took long (a stalled disk, a file scanned by an
+         * antivirus, a sleeping drive). The game's loading thread waits for it, and with it the
+         * whole game can stop (the freeze report shows "waiting on file read"). */
+        const ULONGLONG io_ms = GetTickCount64() - io_start;
+        if (io_ms >= 250) {
+            fprintf(stderr, "SLOW_IO %s fd=%d bytes=%lu offset=%llu ms=%llu ok=%d error=%lu\n",
+                    write ? "write" : "read", fd, (unsigned long)chunk,
+                    (unsigned long long)position, io_ms, ok ? 1 : 0, (unsigned long)io_error);
+        }
         if (!ok) {
-            DWORD e = GetLastError();
+            DWORD e = io_error;
             if (e == ERROR_HANDLE_EOF) break;
             SetFilePointerEx(h, saved, NULL, FILE_BEGIN);
             compat_last_io_error = e;

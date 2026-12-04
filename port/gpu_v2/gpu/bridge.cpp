@@ -701,6 +701,73 @@ void ReportThreadSyscalls(double wall_seconds) {
                      double(os_faults - previous_os_faults) / wall_seconds);
     }
     previous_os_faults = os_faults;
+#ifdef _WIN32
+    // CPU_THREADS: the busiest threads of the process over the same interval (CPU time per wall
+    // second; 1000 = a whole core). Shows whether a game thread, not the command processor,
+    // is the one at its limit when the frame rate drops.
+    struct ThreadMark {
+        DWORD tid;
+        u64 cpu_ns;
+    };
+    thread_local std::vector<ThreadMark> previous_threads;
+    std::vector<ThreadMark> current_threads;
+    using DescriptionFn = HRESULT(WINAPI*)(HANDLE, PWSTR*);
+    static const auto get_description = reinterpret_cast<DescriptionFn>(reinterpret_cast<void*>(
+        GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "GetThreadDescription")));
+    struct Busy {
+        DWORD tid;
+        double ms;
+        char name[48];
+    };
+    std::vector<Busy> busiest;
+    if (HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+        snapshot != INVALID_HANDLE_VALUE) {
+        THREADENTRY32 entry{};
+        entry.dwSize = sizeof(entry);
+        const DWORD pid = GetCurrentProcessId();
+        for (BOOL more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
+            if (entry.th32OwnerProcessID != pid) continue;
+            HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ThreadID);
+            if (!thread) continue;
+            FILETIME created{}, exited{}, kernel{}, user{};
+            if (GetThreadTimes(thread, &created, &exited, &kernel, &user)) {
+                const auto ns = [](const FILETIME& t) {
+                    return ((u64(t.dwHighDateTime) << 32) | t.dwLowDateTime) * 100ull;
+                };
+                const u64 cpu = ns(kernel) + ns(user);
+                current_threads.push_back({entry.th32ThreadID, cpu});
+                for (const auto& before : previous_threads) {
+                    if (before.tid != entry.th32ThreadID || cpu < before.cpu_ns) continue;
+                    Busy busy{entry.th32ThreadID, double(cpu - before.cpu_ns) / 1e6 / wall_seconds, {}};
+                    PWSTR wide = nullptr;
+                    if (get_description && SUCCEEDED(get_description(thread, &wide)) && wide) {
+                        WideCharToMultiByte(CP_UTF8, 0, wide, -1, busy.name, sizeof(busy.name) - 1,
+                                            nullptr, nullptr);
+                        LocalFree(wide);
+                    }
+                    busiest.push_back(busy);
+                    break;
+                }
+            }
+            CloseHandle(thread);
+        }
+        CloseHandle(snapshot);
+    }
+    if (!previous_threads.empty() && !busiest.empty()) {
+        std::sort(busiest.begin(), busiest.end(),
+                  [](const Busy& a, const Busy& b) { return a.ms > b.ms; });
+        char line[1024];
+        int n = std::snprintf(line, sizeof(line), "CPU_THREADS seconds=%.1f self=%lu", wall_seconds,
+                              (unsigned long)GetCurrentThreadId());
+        for (size_t i = 0; i < busiest.size() && i < 8 && n > 0 && size_t(n) < sizeof(line); ++i) {
+            n += std::snprintf(line + n, sizeof(line) - size_t(n), " %lu:%s=%.0fms/s",
+                               (unsigned long)busiest[i].tid,
+                               busiest[i].name[0] ? busiest[i].name : "?", busiest[i].ms);
+        }
+        std::fprintf(stderr, "%s\n", line);
+    }
+    previous_threads = std::move(current_threads);
+#endif
     previous = now;
     previous_all_ns = all_ns;
     previous_all_calls = all_calls;
