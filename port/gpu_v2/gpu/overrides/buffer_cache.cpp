@@ -795,14 +795,40 @@ void UploadWorker::Wait(u64 seq) {
     }
 }
 
+extern "C" void IssPreciseSleepUs(unsigned us); // bridge.cpp
+
 void UploadWorker::Run(std::stop_token stoken) {
     Common::SetCurrentThreadName("shadPS4:GpuUploadWorker");
+    // ISS_UPLOAD_WORKER_SLEEP (default 1, 0 = before): on Windows the 1 ms timed wait below can
+    // return at once (the timed waits of the C++ library round through a coarse clock), and the
+    // worker then loops without ever sleeping: a whole core busy even with no jobs (CPU_THREADS
+    // showed it at ~950 ms/s in every scene), taken from the game's and the renderer's threads.
+    // When the wait comes back early without enough jobs, the rest of the millisecond is slept
+    // with a precise timer. The wake-up at UploadWorkerWakeJobs jobs and the 1 ms bound on the
+    // latency of smaller batches stay as they were (a submission waiting for jobs still runs
+    // them itself, UploadWorker::Wait).
+    static const bool sleep_fix = [] {
+        const char* value = std::getenv("ISS_UPLOAD_WORKER_SLEEP");
+        const bool on = !(value && value[0] == '0');
+        std::fprintf(stderr, "PORT_TUNING upload_worker_sleep=%d\n", on ? 1 : 0);
+        return on;
+    }();
     while (!stoken.stop_requested()) {
         {
             std::unique_lock lk{queue_mutex};
             worker_sleeping = true;
+            const auto wait_start = std::chrono::steady_clock::now();
             queue_cv.wait_for(lk, stoken, std::chrono::milliseconds{1},
                               [this] { return queue.size() >= UploadWorkerWakeJobs; });
+            if (sleep_fix && !stoken.stop_requested() && queue.size() < UploadWorkerWakeJobs) {
+                const auto waited = std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - wait_start);
+                if (waited.count() < 900) {
+                    lk.unlock();
+                    IssPreciseSleepUs(static_cast<unsigned>(1000 - waited.count()));
+                    lk.lock();
+                }
+            }
             worker_sleeping = false;
             if (queue.empty()) {
                 continue;

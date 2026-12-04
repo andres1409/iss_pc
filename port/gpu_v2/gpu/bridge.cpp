@@ -665,6 +665,10 @@ void ReportThreadSyscalls(double wall_seconds) {
     using namespace Common::Perf;
     static constexpr Counter counters[] = {ProtectCalls, ProtectNs, FaultReads, FaultWrites,
                                            BufferUploads, BufferUploadNs, BufferUploadBytes};
+    // Time the upload worker really spent on jobs (all threads that ran them), to compare with
+    // its CPU time in CPU_THREADS: the difference is time it spun or polled without work.
+    const u64 upload_busy_ns = Total(AsyncUploadBusyNs);
+    thread_local u64 previous_upload_busy_ns = 0;
     constexpr size_t count = std::size(counters);
     thread_local std::array<u64, count> previous{};
     thread_local u64 previous_all_ns = 0, previous_all_calls = 0;
@@ -693,14 +697,16 @@ void ReportThreadSyscalls(double wall_seconds) {
                      "CP_SYSCALLS seconds=%.1f protect=%.0f/s protect_ms=%.1fms/s "
                      "all_threads_protect=%.0f/s all_threads_protect_ms=%.1fms/s "
                      "faults_read=%.0f/s faults_write=%.0f/s uploads=%.0f/s upload_ms=%.1fms/s "
-                     "upload_mb=%.1fMB/s os_page_faults=%.0f/s\n",
+                     "upload_mb=%.1fMB/s os_page_faults=%.0f/s upload_worker_jobs_ms=%.1fms/s\n",
                      wall_seconds, per_s(0), per_s(1) / 1e6,
                      double(all_calls - previous_all_calls) / wall_seconds,
                      double(all_ns - previous_all_ns) / 1e6 / wall_seconds,
                      per_s(2), per_s(3), per_s(4), per_s(5) / 1e6, per_s(6) / 1048576.0,
-                     double(os_faults - previous_os_faults) / wall_seconds);
+                     double(os_faults - previous_os_faults) / wall_seconds,
+                     double(upload_busy_ns - previous_upload_busy_ns) / 1e6 / wall_seconds);
     }
     previous_os_faults = os_faults;
+    previous_upload_busy_ns = upload_busy_ns;
 #ifdef _WIN32
     // CPU_THREADS: the busiest threads of the process over the same interval (CPU time per wall
     // second; 1000 = a whole core). Shows whether a game thread, not the command processor,
